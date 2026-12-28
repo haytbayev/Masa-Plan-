@@ -26,10 +26,14 @@ button:focus-visible,input:focus-visible{outline:3px solid #1667d9;outline-offse
 #prom{display:grid;grid-template-columns:repeat(3,1fr);gap:20px 14px;margin-top:12px}
 #prom .t{min-height:92px}
 .stack{display:flex;flex-direction:column;gap:10px;min-width:0}
-.stack .big{flex:1}#prom .stack .small{min-height:56px}
+#prom .stack .t{min-height:56px}
 #size{display:grid;gap:8px;border-top:1px solid var(--line);padding-top:10px}
 #size p{margin:0;font-size:13px;color:var(--mute)}
-#plan{display:grid;grid-template-columns:1fr 1fr 16px 1fr 1.6fr;gap:8px}
+#plan{display:grid;grid-template-columns:1.15fr 1.15fr 10px 1fr 1.5fr;grid-template-rows:repeat(676,1px);column-gap:6px;row-gap:0}
+#plan .t{min-height:0;padding:0;overflow:hidden;line-height:1.15}
+#plan .t svg{max-width:46px}#plan .pair svg{width:42%}
+#plan .t small{line-height:1.2}
+#plan .grp .mini{margin:1px 0;gap:2px}#plan .grp .mini svg{max-width:40px}
 .t{padding:6px 2px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:58px}
 .t b{font-size:15px}.t svg{width:80%;max-width:52px}
 .pair{display:flex;justify-content:center;gap:4px;width:100%}.pair svg{width:42%}
@@ -113,6 +117,9 @@ const firebaseConfig = {
 // Kullanıcı adı "ali" ise Firebase'de e-posta: ali@masaplani.local
 const DOMAIN="@masaplani.local";
 // soldan sağa dört sıra, yukarıdan aşağı; 0 = boşluk, -1 = siyah kolon
+// Teras dikey ölçüleri (px): [üst, yükseklik]
+const place=(c,r)=>c<2?[r*76,68]:r<5?[r*56,52]:[324+(r-6)*90,82];
+const pos={};
 const C=[[12,14,16,18,20,22,24,26,27,0],[11,13,15,17,19,21,23,25,0,0],[10,8,6,4,2,-1,36,34,32,0],[9,7,5,3,1,-1,35,33,31,30]];
 const $=i=>document.getElementById(i), els={}, cells={};
 let picking=false,picked=[];
@@ -121,9 +128,10 @@ let state={},cur=null,db=null,me='',stop=null,armed=0,area='G';
 for(let r=0;r<10;r++)for(let c=0;c<4;c++){
   const n=C[c][r],col=c<2?c+1:c+2;
   if(n===0)continue;
-  if(n<0){if(c===2){const d=document.createElement('div');d.className='col';d.style.cssText=`grid-row:${r+1};grid-column:4/6`;$('plan').append(d)}continue}
+  if(n<0){if(c===2){const d=document.createElement('div');d.className='col';d.style.cssText='grid-row:283/319;grid-column:4/6';$('plan').append(d)}continue}
   const b=document.createElement('button'),id='G'+n;
-  b.className='t';b.style.gridRow=r+1;b.style.gridColumn=col;
+  const [top,h]=place(c,r);pos[id]=[top+1,top+h+1];
+  b.className='t';b.style.gridRow=pos[id].join(' / ');b.style.gridColumn=col;
   b.innerHTML='<b>'+id+'</b>'+icon+'<small></small>';
   if(n===27||n===30){ // birleşik 4 kişilik: ikilinin iki sütununu kaplar
     b.style.gridColumn=n===27?'1/3':'4/6';
@@ -144,11 +152,19 @@ for(let r=0;r<6;r++)for(let c=0;c<3;c++){
   b.style.gridRow=r+1;b.style.gridColumn=c+1;
   b.onclick=()=>tap(id);els[id]=b;cells[id]=[[c,r]];$('prom').append(b);
 }
-// düzen: {veren masa: alan masa}. Başlangıçta N4 bir çiftini N1'e vermiş durumda
+// düzen: {veren masa: alan masa}. Başlangıçta N4 bir çiftini N1'e vermiş durumda.
+// Her masa en fazla bir çift verebilir ve bir çift alabilir (2, 4 veya 6 kişilik).
 const START={N4:'N1'};
 let give={...START};
-const partner=id=>give[id]||Object.keys(give).find(k=>give[k]===id);
-const drawings=id=>give[id]?1:Object.values(give).includes(id)?3:2;
+const receives=(g,id)=>Object.values(g).includes(id);
+const drawings=id=>2-(give[id]?1:0)+(receives(give,id)?1:0);
+const allowed=(g,from,to)=>!g[from]&&!receives(g,to)&&g[to]!==from;
+// birbirine masa alıp vermiş zincirin tüm bağlantıları
+function chain(id){
+  const ids=new Set([id]),all=Object.entries(give);
+  for(let k=0;k<all.length;k++)for(const [a,b] of all)if(ids.has(a)||ids.has(b)){ids.add(a);ids.add(b)}
+  return all.filter(([a])=>ids.has(a));
+}
 function arrange(merged){
   const p=$('prom');
   p.querySelectorAll('.stack').forEach(w=>{p.append(...w.children);w.remove()});
@@ -157,14 +173,18 @@ function arrange(merged){
     const b=els[id],[c,r]=cells[id][0];
     b.querySelectorAll('svg').forEach(v=>v.remove());
     b.querySelector('small').insertAdjacentHTML('beforebegin',icon.repeat(drawings(id)));
-    b.classList.remove('big','small');b.style.gridRow=r+1;b.style.gridColumn=c+1;
+    b.style.gridRow=r+1;b.style.gridColumn=c+1;b.style.flex='';
   }
-  for(const [from,to] of Object.entries(give)){
-    if(merged.has(from)||merged.has(to))continue;
-    const w=document.createElement('div'),r=Math.min(cells[from][0][1],cells[to][0][1]);
-    w.className='stack';w.style.gridColumn=cells[from][0][0]+1;w.style.gridRow=(r+1)+' / '+(r+3);
-    els[from].classList.add('small');els[to].classList.add('big');
-    w.append(...[from,to].sort((a,b)=>cells[a][0][1]-cells[b][0][1]).map(i=>els[i]));p.append(w);
+  const done=new Set();
+  for(const [from] of Object.entries(give)){
+    if(done.has(from))continue;
+    const ids=[...new Set(chain(from).flat())].sort((a,b)=>cells[a][0][1]-cells[b][0][1]);
+    ids.forEach(i=>done.add(i));
+    if(ids.some(i=>merged.has(i)))continue;
+    const w=document.createElement('div'),rows=ids.map(i=>cells[i][0][1]);
+    w.className='stack';w.style.gridColumn=cells[from][0][0]+1;
+    w.style.gridRow=(rows[0]+1)+' / '+(rows.at(-1)+2);
+    ids.forEach(i=>{els[i].style.flex=drawings(i)+' 0 auto';w.append(els[i])});p.append(w);
   }
 }
 // açılan pencerede boş promenade masaları için boyut ayarı
@@ -172,36 +192,40 @@ function sizeMenu(ids){
   const box=$('size'),id=ids[0];box.replaceChildren();
   box.hidden=!(ids.length===1&&id[0]==='N'&&!state[id]);
   if(box.hidden)return;
-  const add=(text,from,to,undo)=>{
+  const add=(text,links,undo)=>{
     const b=document.createElement('button');b.type='button';b.textContent=text;
-    b.onclick=()=>{resize(from,to,undo);shut()};box.append(b);
+    b.onclick=()=>{resize(links,undo);shut()};box.append(b);
   };
   const note=text=>{const e=document.createElement('p');e.textContent=text;box.append(e)};
   note('Masa boyutu: şu an '+drawings(id)*2+' kişilik');
-  const other=partner(id);
-  if(other){
-    const from=give[id]?id:other,to=give[id]?other:id;
-    if(state[other])note(other+' dolu olduğu için eski haline getirilemez.');
-    else add('Eski haline getir ('+from+' ve '+to+' 4 kişilik)',from,to,true);
-    return;
-  }
   const n=Number(id.slice(1));
   for(const [m,yon] of [[n-3,'üstteki'],[n+3,'alttaki']]){
     const t='N'+m;
-    if(els[t]&&!state[t]&&!partner(t))add('2 kişiyi '+yon+' '+t+' masasına ver',id,t,false);
+    if(!els[t]||state[t])continue;
+    if(allowed(give,id,t))add('2 kişiyi '+yon+' '+t+' masasına ver',[[id,t]],false);
+    if(allowed(give,t,id))add(yon[0].toLocaleUpperCase('tr')+yon.slice(1)+' '+t+' masasından 2 kişi al',[[t,id]],false);
   }
+  const links=chain(id);
+  if(!links.length)return;
+  const full=[...new Set(links.flat())].filter(i=>state[i]);
+  if(links.length>1)for(const [a,b] of links)
+    if((a===id||b===id)&&!state[a]&&!state[b])add('Yalnızca '+a+' → '+b+' aktarımını geri al',[[a,b]],true);
+  if(full.length)note(full.join(', ')+' dolu olduğu için hepsi eski haline getirilemez.');
+  else add('Hepsini eski haline getir ('+[...new Set(links.flat())].sort((a,b)=>a.slice(1)-b.slice(1)).join(', ')+' 4 kişilik)',links,true);
 }
 // düzen de 'tables' içinde tutulur, böylece Firebase kurallarını değiştirmek gerekmez
-async function resize(from,to,undo){
+async function resize(links,undo){
   $('msg').textContent='Kaydediliyor…';
   try{
     await runTransaction(db,async t=>{
       const ref=doc(db,'tables','_layout');
-      const [l,a,b]=await Promise.all([ref,doc(db,'tables',from),doc(db,'tables',to)].map(r=>t.get(r)));
+      const [l,...full]=await Promise.all([ref,...[...new Set(links.flat())].map(i=>doc(db,'tables',i))].map(r=>t.get(r)));
       const g={...(l.exists()?l.data().give:START)};
-      const busy=i=>i in g||Object.values(g).includes(i);
-      if(a.exists()||b.exists()||(undo?g[from]!==to:busy(from)||busy(to)))throw new Error('changed');
-      if(undo)delete g[from];else g[from]=to;
+      if(full.some(x=>x.exists()))throw new Error('changed');
+      for(const [from,to] of links){
+        if(undo?g[from]!==to:!allowed(g,from,to))throw new Error('changed');
+        if(undo)delete g[from];else g[from]=to;
+      }
       t.set(ref,{give:g,by:me});
     });
     $('msg').textContent='';
@@ -218,13 +242,13 @@ $('tab-teras').onclick=()=>show('G');$('tab-prom').onclick=()=>show('N');
 function box(ids){
   const all=ids.flatMap(i=>cells[i]),cs=all.map(x=>x[0]),rs=all.map(x=>x[1]);
   const b={c1:Math.min(...cs),c2:Math.max(...cs),r1:Math.min(...rs),r2:Math.max(...rs)};
-  b.ok=(b.c2-b.c1+1)*(b.r2-b.r1+1)===all.length;return b;
+  b.ok=(b.c2-b.c1+1)*(b.r2-b.r1+1)===all.length&&!(ids[0][0]==='G'&&b.c1<2&&b.c2>=2);return b;
 }
 const gc=c=>c<2?c+1:c+2;
 function drawGroup(ids,s){
   const x=box(ids),g=document.createElement('button'),teras=ids[0][0]==='G';
   g.className='t full grp';
-  g.style.gridRow=(x.r1+1)+' / '+(x.r2+2);
+  g.style.gridRow=teras?Math.min(...ids.map(i=>pos[i][0]))+' / '+Math.max(...ids.map(i=>pos[i][1])):(x.r1+1)+' / '+(x.r2+2);
   g.style.gridColumn=teras?gc(x.c1)+' / '+(gc(x.c2)+1):(x.c1+1)+' / '+(x.c2+2);
   const title=document.createElement('b');title.textContent=ids.join(' + ');
   const mini=document.createElement('span');mini.className='mini';
@@ -347,7 +371,7 @@ if(firebaseConfig.apiKey==='BURAYA'){
 show('G');
 
 // Güncelleme kontrolü: her yeni dosyada VERSION değişmeli
-const VERSION='2026-12-28-4';
+const VERSION='2026-12-29-2';
 async function checkUpdate(){
   try{
     const r=await fetch(location.pathname+'?t='+Date.now(),{cache:'no-store'});
