@@ -47,6 +47,8 @@ button:focus-visible,input:focus-visible{outline:3px solid #1667d9;outline-offse
 #prom .mini span{flex-direction:column}#prom .mini svg{flex:none}
 #total{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:4px 12px;background:var(--ink);color:var(--on);border-radius:10px;padding:12px 14px;margin-top:12px}
 #total b{font-size:22px;font-variant-numeric:tabular-nums}
+.t.zero{border-style:dashed;background:transparent;color:var(--mute)}
+#size .amt{display:flex;flex-wrap:wrap;gap:8px}#size .amt button{flex:1 0 64px}
 .col{background:#111;border-radius:4px}
 #msg{color:var(--mute);margin:12px 0 0}
 #back{position:fixed;inset:0;background:#0007;display:flex;align-items:flex-end;justify-content:center}
@@ -202,13 +204,25 @@ function sizeMenu(ids){
   };
   const note=text=>{const e=document.createElement('p');e.textContent=text;box.append(e)};
   note('Masa boyutu: şu an '+pairs(size,id)*2+' kişilik');
+  // her miktar için ayrı düğme: 2, 4, 6, ...
+  const amounts=(title,max,from,to)=>{
+    if(max<1)return;
+    note(title);
+    const row=document.createElement('div');row.className='amt';
+    for(let k=1;k<=max;k++){
+      const b=document.createElement('button');b.type='button';b.textContent=k*2+' kişi';
+      b.setAttribute('aria-label',title+' '+k*2+' kişi');
+      b.onclick=()=>{move(from,to,k);shut()};row.append(b);
+    }
+    box.append(row);
+  };
   const n=Number(id.slice(1));
   for(const [m,yon] of [[n-3,'Üstteki'],[n+3,'Alttaki']]){
     const t='N'+m;
     if(!els[t])continue;
     if(state[t]){note(yon+' '+t+' masası dolu.');continue}
-    if(pairs(size,id)>1)add('2 kişiyi '+yon.toLocaleLowerCase('tr')+' '+t+' masasına ver',()=>move(id,t));
-    if(pairs(size,t)>1)add(yon+' '+t+' masasından 2 kişi al',()=>move(t,id));
+    amounts(yon+' '+t+' masasına ver',pairs(size,id),id,t);
+    amounts(yon+' '+t+' masasından al',pairs(size,t),t,id);
   }
   const col=column(cells[id][0][0]),changed=col.filter(i=>pairs(size,i)!==2);
   if(!changed.length)return;
@@ -231,9 +245,9 @@ async function layoutChange(ids,change){
     $('msg').textContent='';
   }catch(e){$('msg').textContent=e.message==='changed'?'Masalar az önce değişti. Tekrar açıp kontrol edin.':'Düzen kaydedilemedi. İnternetinizi ve yetkinizi kontrol edin.'}
 }
-const move=(from,to)=>layoutChange([from,to],(z,full)=>{
-  if(full.size||pairs(z,from)<2)throw new Error('changed');
-  z[from]=pairs(z,from)-1;z[to]=pairs(z,to)+1;
+const move=(from,to,k)=>layoutChange([from,to],(z,full)=>{
+  if(full.size||pairs(z,from)<k)throw new Error('changed');
+  z[from]=pairs(z,from)-k;z[to]=pairs(z,to)+k;
 });
 const reset=col=>layoutChange(col,(z,full)=>{
   if(col.some(i=>full.has(i)&&pairs(z,i)!==2))throw new Error('changed');
@@ -281,9 +295,10 @@ function render(){
   let f=0,n=0;
   for(const id in els){const s=state[id],b=els[id];b.hidden=merged.has(id);
     b.classList.toggle('full',!!s);b.classList.toggle('sel',picked.includes(id));
-    if(id[0]===area){n++;if(s)f++}
+    const zero=id[0]==='N'&&pairs(size,id)===0;b.classList.toggle('zero',zero);
+    if(id[0]===area&&!zero){n++;if(s)f++}
     const t=s?[s.name,s.time].filter(Boolean).join(' · '):'';b.querySelector('small').textContent=t;
-    b.setAttribute('aria-label',id+(s?' dolu '+t:' boş'))}
+    b.setAttribute('aria-label',id+(s?' dolu '+t:' boş'));if(zero)b.querySelector('small').textContent='0 kişi'}
   groups.forEach(l=>drawGroup(l,state[l[0]]));
   // birleşik masaların tutarı yalnızca bir kez sayılır
   const paid=new Map();
@@ -297,6 +312,7 @@ function render(){
 function stopPick(){picking=false;picked=[];$('msg').textContent='';render()}
 function tap(id){
   if(!picking)return open(id);
+  if(id[0]==='N'&&pairs(size,id)===0){$('msg').textContent=id+' şu an 0 kişilik, birleştirilemez.';return}
   if(state[id]){$('msg').textContent=id+' dolu. Birleştirmek için önce Boş yapın.';return}
   picked=picked.includes(id)?picked.filter(i=>i!==id):[...picked,id];render();
 }
@@ -313,7 +329,9 @@ function openSheet(ids){
   target=ids;const s=state[ids[0]],v=s||{};seen=s?s.rev??0:null;
   $('st').textContent=ids.join(' + ')+' · '+(s?'Dolu'+(s.by?' ('+s.by+')':''):'Boş');
   for(const [i,k] of [['nm','name'],['pc','people'],['lm','limit'],['pd','paid'],['tm','time']])$(i).value=v[k]??'';
-  sizeMenu(ids);$('dolu').textContent=s?'Güncelle':'Dolu';sure=false;$('bos').textContent='Boş';
+  sizeMenu(ids);$('dolu').textContent=s?'Güncelle':'Dolu';
+  const zero=ids.length===1&&ids[0][0]==='N'&&pairs(size,ids[0])===0;
+  $('sheet').querySelectorAll('label,.two').forEach(e=>e.hidden=zero);sure=false;$('bos').textContent='Boş';
   $('back').hidden=false;$('sheet').scrollTop=0;
 }
 const shut=()=>{$('back').hidden=true};
@@ -324,6 +342,10 @@ async function save(ids,v,expected){
     await runTransaction(db,async t=>{
       const refs=ids.map(i=>doc(db,'tables',i)),snaps=await Promise.all(refs.map(r=>t.get(r)));
       if(snaps.some(x=>(x.exists()?x.data().rev??0:null)!==expected))throw new Error('changed');
+      if(v&&ids[0][0]==='N'){
+        const l=await t.get(doc(db,'tables','_layout')),z=readLayout(l.exists()?l.data():null);
+        if(ids.some(i=>pairs(z,i)===0))throw new Error('changed');
+      }
       const rec=v&&{...v,by:me,rev:Date.now(),...(ids.length>1?{tables:ids}:{})};
       refs.forEach(r=>rec?t.set(r,rec):t.delete(r));
     });
@@ -379,7 +401,7 @@ if(firebaseConfig.apiKey==='BURAYA'){
 show('G');
 
 // Güncelleme kontrolü: her yeni dosyada VERSION değişmeli
-const VERSION='2026-12-31-1';
+const VERSION='2026-12-31-2';
 async function checkUpdate(){
   try{
     const r=await fetch(location.pathname+'?t='+Date.now(),{cache:'no-store'});
