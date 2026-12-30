@@ -152,39 +152,43 @@ for(let r=0;r<6;r++)for(let c=0;c<3;c++){
   b.style.gridRow=r+1;b.style.gridColumn=c+1;
   b.onclick=()=>tap(id);els[id]=b;cells[id]=[[c,r]];$('prom').append(b);
 }
-// düzen: {veren masa: alan masa}. Başlangıçta N4 bir çiftini N1'e vermiş durumda.
-// Her masa en fazla bir çift verebilir ve bir çift alabilir (2, 4 veya 6 kişilik).
-const START={N4:'N1'};
-let give={...START};
-const receives=(g,id)=>Object.values(g).includes(id);
-const drawings=id=>2-(give[id]?1:0)+(receives(give,id)?1:0);
-const allowed=(g,from,to)=>!g[from]&&!receives(g,to)&&g[to]!==from;
-// birbirine masa alıp vermiş zincirin tüm bağlantıları
-function chain(id){
-  const ids=new Set([id]),all=Object.entries(give);
-  for(let k=0;k<all.length;k++)for(const [a,b] of all)if(ids.has(a)||ids.has(b)){ids.add(a);ids.add(b)}
-  return all.filter(([a])=>ids.has(a));
+// düzen: her promenade masasındaki çift sayısı (yazılmayan masa 2 çift = 4 kişilik)
+const START={N1:3,N4:1};
+let size={...START};
+const pairs=(sz,id)=>sz[id]??2;
+// eski kayıt biçimini ({veren:alan}) de okur
+function readLayout(d){
+  if(!d)return {...START};
+  if(d.size)return {...d.size};
+  const z={};
+  for(const [a,b] of Object.entries(d.give||{})){z[a]=pairs(z,a)-1;z[b]=pairs(z,b)+1}
+  return z;
 }
+const column=c=>Array.from({length:6},(_,r)=>'N'+(r*3+3-c));
 function arrange(merged){
   const p=$('prom');
   p.querySelectorAll('.stack').forEach(w=>{p.append(...w.children);w.remove()});
-  for(const id in els){
-    if(id[0]!=='N')continue;
-    const b=els[id],[c,r]=cells[id][0];
-    b.querySelectorAll('svg').forEach(v=>v.remove());
-    b.querySelector('small').insertAdjacentHTML('beforebegin',icon.repeat(drawings(id)));
-    b.style.gridRow=r+1;b.style.gridColumn=c+1;b.style.flex='';
-  }
-  const done=new Set();
-  for(const [from] of Object.entries(give)){
-    if(done.has(from))continue;
-    const ids=[...new Set(chain(from).flat())].sort((a,b)=>cells[a][0][1]-cells[b][0][1]);
-    ids.forEach(i=>done.add(i));
-    if(ids.some(i=>merged.has(i)))continue;
-    const w=document.createElement('div'),rows=ids.map(i=>cells[i][0][1]);
-    w.className='stack';w.style.gridColumn=cells[from][0][0]+1;
-    w.style.gridRow=(rows[0]+1)+' / '+(rows.at(-1)+2);
-    ids.forEach(i=>{els[i].style.flex=drawings(i)+' 0 auto';w.append(els[i])});p.append(w);
+  for(let c=0;c<3;c++){
+    const col=column(c);
+    col.forEach((id,r)=>{
+      const b=els[id];
+      b.querySelectorAll('svg').forEach(v=>v.remove());
+      b.querySelector('small').insertAdjacentHTML('beforebegin',icon.repeat(pairs(size,id)));
+      b.style.gridRow=r+1;b.style.gridColumn=c+1;b.style.flex='';
+    });
+    // çift alışverişi dengelenene kadar olan sıralar tek bir sütun parçası olur
+    let first=0,extra=0;
+    col.forEach((id,r)=>{
+      extra+=pairs(size,id)-2;
+      if(extra!==0&&r<5)return;
+      const ids=col.slice(first,r+1);
+      if(ids.length>1&&!ids.some(i=>merged.has(i))){
+        const w=document.createElement('div');
+        w.className='stack';w.style.gridColumn=c+1;w.style.gridRow=(first+1)+' / '+(r+2);
+        ids.forEach(i=>{els[i].style.flex=pairs(size,i)+' 0 auto';w.append(els[i])});p.append(w);
+      }
+      first=r+1;
+    });
   }
 }
 // açılan pencerede boş promenade masaları için boyut ayarı
@@ -192,45 +196,49 @@ function sizeMenu(ids){
   const box=$('size'),id=ids[0];box.replaceChildren();
   box.hidden=!(ids.length===1&&id[0]==='N'&&!state[id]);
   if(box.hidden)return;
-  const add=(text,links,undo)=>{
+  const add=(text,action)=>{
     const b=document.createElement('button');b.type='button';b.textContent=text;
-    b.onclick=()=>{resize(links,undo);shut()};box.append(b);
+    b.onclick=()=>{action();shut()};box.append(b);
   };
   const note=text=>{const e=document.createElement('p');e.textContent=text;box.append(e)};
-  note('Masa boyutu: şu an '+drawings(id)*2+' kişilik');
+  note('Masa boyutu: şu an '+pairs(size,id)*2+' kişilik');
   const n=Number(id.slice(1));
-  for(const [m,yon] of [[n-3,'üstteki'],[n+3,'alttaki']]){
+  for(const [m,yon] of [[n-3,'Üstteki'],[n+3,'Alttaki']]){
     const t='N'+m;
-    if(!els[t]||state[t])continue;
-    if(allowed(give,id,t))add('2 kişiyi '+yon+' '+t+' masasına ver',[[id,t]],false);
-    if(allowed(give,t,id))add(yon[0].toLocaleUpperCase('tr')+yon.slice(1)+' '+t+' masasından 2 kişi al',[[t,id]],false);
+    if(!els[t])continue;
+    if(state[t]){note(yon+' '+t+' masası dolu.');continue}
+    if(pairs(size,id)>1)add('2 kişiyi '+yon.toLocaleLowerCase('tr')+' '+t+' masasına ver',()=>move(id,t));
+    if(pairs(size,t)>1)add(yon+' '+t+' masasından 2 kişi al',()=>move(t,id));
   }
-  const links=chain(id);
-  if(!links.length)return;
-  const full=[...new Set(links.flat())].filter(i=>state[i]);
-  if(links.length>1)for(const [a,b] of links)
-    if((a===id||b===id)&&!state[a]&&!state[b])add('Yalnızca '+a+' → '+b+' aktarımını geri al',[[a,b]],true);
-  if(full.length)note(full.join(', ')+' dolu olduğu için hepsi eski haline getirilemez.');
-  else add('Hepsini eski haline getir ('+[...new Set(links.flat())].sort((a,b)=>a.slice(1)-b.slice(1)).join(', ')+' 4 kişilik)',links,true);
+  const col=column(cells[id][0][0]),changed=col.filter(i=>pairs(size,i)!==2);
+  if(!changed.length)return;
+  const full=changed.filter(i=>state[i]);
+  if(full.length)note(full.join(', ')+' dolu olduğu için bu sıra tek seferde eski haline getirilemez.');
+  else add('Bu sıranın tamamını 4 kişilik yap',()=>reset(col));
 }
 // düzen de 'tables' içinde tutulur, böylece Firebase kurallarını değiştirmek gerekmez
-async function resize(links,undo){
+async function layoutChange(ids,change){
   $('msg').textContent='Kaydediliyor…';
   try{
     await runTransaction(db,async t=>{
       const ref=doc(db,'tables','_layout');
-      const [l,...full]=await Promise.all([ref,...[...new Set(links.flat())].map(i=>doc(db,'tables',i))].map(r=>t.get(r)));
-      const g={...(l.exists()?l.data().give:START)};
-      if(full.some(x=>x.exists()))throw new Error('changed');
-      for(const [from,to] of links){
-        if(undo?g[from]!==to:!allowed(g,from,to))throw new Error('changed');
-        if(undo)delete g[from];else g[from]=to;
-      }
-      t.set(ref,{give:g,by:me});
+      const [l,...tables]=await Promise.all([ref,...ids.map(i=>doc(db,'tables',i))].map(r=>t.get(r)));
+      const z=readLayout(l.exists()?l.data():null);
+      const full=new Set(ids.filter((i,k)=>tables[k].exists()));
+      change(z,full);
+      t.set(ref,{size:z,by:me});
     });
     $('msg').textContent='';
   }catch(e){$('msg').textContent=e.message==='changed'?'Masalar az önce değişti. Tekrar açıp kontrol edin.':'Düzen kaydedilemedi. İnternetinizi ve yetkinizi kontrol edin.'}
 }
+const move=(from,to)=>layoutChange([from,to],(z,full)=>{
+  if(full.size||pairs(z,from)<2)throw new Error('changed');
+  z[from]=pairs(z,from)-1;z[to]=pairs(z,to)+1;
+});
+const reset=col=>layoutChange(col,(z,full)=>{
+  if(col.some(i=>full.has(i)&&pairs(z,i)!==2))throw new Error('changed');
+  col.forEach(i=>{if(pairs(z,i)===2)delete z[i];else z[i]=2});
+});
 function show(a){
   area=a;$('plan').hidden=a!=='G';$('pwrap').hidden=a!=='N';
   $('tab-teras').setAttribute('aria-pressed',a==='G');$('tab-prom').setAttribute('aria-pressed',a==='N');
@@ -362,8 +370,8 @@ if(firebaseConfig.apiKey==='BURAYA'){
     if(!u){me='';$('pass').value='';return login(true)}
     me=u.email.split('@')[0];login(false);$('msg').textContent='Yükleniyor…';
     stop=onSnapshot(collection(db,'tables'),{includeMetadataChanges:true},q=>{
-      state={};give={...START};
-      q.docs.forEach(d=>{if(els[d.id])state[d.id]=d.data();else if(d.id==='_layout')give=d.data().give||{}});render();
+      state={};size={...START};
+      q.docs.forEach(d=>{if(els[d.id])state[d.id]=d.data();else if(d.id==='_layout')size=readLayout(d.data())});render();
       $('msg').textContent=q.metadata.fromCache?'Bağlantı bekleniyor. Görünen masalar güncel olmayabilir.':'';
     },()=>{$('msg').textContent='Masalar yüklenemedi. Yetkinizi kontrol edip sayfayı yenileyin.'});
   });
@@ -371,7 +379,7 @@ if(firebaseConfig.apiKey==='BURAYA'){
 show('G');
 
 // Güncelleme kontrolü: her yeni dosyada VERSION değişmeli
-const VERSION='2026-12-29-2';
+const VERSION='2026-12-31-1';
 async function checkUpdate(){
   try{
     const r=await fetch(location.pathname+'?t='+Date.now(),{cache:'no-store'});
