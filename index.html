@@ -49,6 +49,7 @@ button:focus-visible,input:focus-visible{outline:3px solid #1667d9;outline-offse
 #total b{font-size:22px;font-variant-numeric:tabular-nums}
 .t.zero{border-style:dashed;background:transparent;color:var(--mute)}
 #size .amt{display:flex;flex-wrap:wrap;gap:8px}#size .amt button{flex:1 0 64px}
+#prom .add{border-style:dashed;font-weight:700;font-size:13px;padding:10px 2px}
 .col{background:#111;border-radius:4px}
 #msg{color:var(--mute);margin:12px 0 0}
 #back{position:fixed;inset:0;background:#0007;display:flex;align-items:flex-end;justify-content:center}
@@ -146,14 +147,30 @@ for(let r=0;r<10;r++)for(let c=0;c<4;c++){
   // birleştirme için masanın kapladığı hücreler
   cells[id]=n===27?[[0,r],[1,r]]:n===30?[[2,r],[3,r]]:[[c,r]];
 }
-// Promenade: her sırada soldan sağa 3,2,1; altına 6,5,4 ... 18
-for(let r=0;r<6;r++)for(let c=0;c<3;c++){
-  const id='N'+(r*3+3-c),b=document.createElement('button');
-  const num=r*3+3-c;
-  b.className='t';b.innerHTML='<b>'+id+'</b>'+icon.repeat(num===1?3:num===4?1:2)+'<small></small>';
-  b.style.gridRow=r+1;b.style.gridColumn=c+1;
+// Promenade: her sırada soldan sağa 3,2,1; altına 6,5,4 ... 18 ve istenildiği kadar ek sıra
+let extra=[0,0,0];
+const tid=(c,r)=>'N'+(r*3+3-c);
+function addTable(c,r){
+  const id=tid(c,r),b=document.createElement('button');
+  b.className='t';b.innerHTML='<b>'+id+'</b><small></small>';
   b.onclick=()=>tap(id);els[id]=b;cells[id]=[[c,r]];$('prom').append(b);
 }
+for(let r=0;r<6;r++)for(let c=0;c<3;c++)addTable(c,r);
+// kayıttaki ek masaları ekrana ekler ya da kaldırır
+function syncExtra(){
+  for(let c=0;c<3;c++){
+    for(let r=6;r<6+extra[c];r++)if(!els[tid(c,r)])addTable(c,r);
+    for(let r=6+extra[c];els[tid(c,r)];r++){const id=tid(c,r);els[id].remove();delete els[id];delete cells[id]}
+  }
+}
+const readExtra=d=>[0,1,2].map(c=>d?.count?.[c]||0);
+// her sütunun altında "+ Masa ekle"
+const addButtons=[0,1,2].map(c=>{
+  const b=document.createElement('button');b.type='button';b.className='add';b.textContent='+ Yeni masa aç';
+  b.setAttribute('aria-label',(3-c)+'. sıraya yeni masa aç');
+  b.onclick=()=>{if(db)layoutChange([],(z,full,ex)=>{delete z[tid(c,6+ex[c])];ex[c]++})};
+  $('prom').append(b);return b;
+});
 // düzen: her promenade masasındaki çift sayısı (yazılmayan masa 2 çift = 4 kişilik)
 const START={N1:3,N4:1};
 let size={...START};
@@ -166,12 +183,13 @@ function readLayout(d){
   for(const [a,b] of Object.entries(d.give||{})){z[a]=pairs(z,a)-1;z[b]=pairs(z,b)+1}
   return z;
 }
-const column=c=>Array.from({length:6},(_,r)=>'N'+(r*3+3-c));
+const column=c=>Array.from({length:6+extra[c]},(_,r)=>tid(c,r));
 function arrange(merged){
   const p=$('prom');
   p.querySelectorAll('.stack').forEach(w=>{p.append(...w.children);w.remove()});
   for(let c=0;c<3;c++){
     const col=column(c);
+    addButtons[c].style.gridRow=col.length+1;addButtons[c].style.gridColumn=c+1;
     col.forEach((id,r)=>{
       const b=els[id];
       b.querySelectorAll('svg').forEach(v=>v.remove());
@@ -179,10 +197,10 @@ function arrange(merged){
       b.style.gridRow=r+1;b.style.gridColumn=c+1;b.style.flex='';
     });
     // çift alışverişi dengelenene kadar olan sıralar tek bir sütun parçası olur
-    let first=0,extra=0;
+    let first=0,surplus=0;
     col.forEach((id,r)=>{
-      extra+=pairs(size,id)-2;
-      if(extra!==0&&r<5)return;
+      surplus+=pairs(size,id)-2;
+      if(surplus!==0&&r<col.length-1)return;
       const ids=col.slice(first,r+1);
       if(ids.length>1&&!ids.some(i=>merged.has(i))){
         const w=document.createElement('div');
@@ -224,7 +242,15 @@ function sizeMenu(ids){
     amounts(yon+' '+t+' masasına ver',pairs(size,id),id,t);
     amounts(yon+' '+t+' masasından al',pairs(size,t),t,id);
   }
-  const col=column(cells[id][0][0]),changed=col.filter(i=>pairs(size,i)!==2);
+  const [c,r]=cells[id][0];
+  if(r>=6&&r===5+extra[c]){
+    if(pairs(size,id)===2)add('Eklenen '+id+' masasını kaldır',()=>layoutChange([id],(z,full,ex)=>{
+      if(full.size||ex[c]!==r-5||pairs(z,id)!==2)throw new Error('changed');
+      ex[c]--;delete z[id];
+    }));
+    else note('Bu masayı kaldırmak için önce 4 kişilik yapın.');
+  }
+  const col=column(c),changed=col.filter(i=>pairs(size,i)!==2);
   if(!changed.length)return;
   const full=changed.filter(i=>state[i]);
   if(full.length)note(full.join(', ')+' dolu olduğu için bu sıra tek seferde eski haline getirilemez.');
@@ -235,22 +261,23 @@ async function layoutChange(ids,change){
   $('msg').textContent='Kaydediliyor…';
   try{
     await runTransaction(db,async t=>{
-      const ref=doc(db,'tables','_layout');
-      const [l,...tables]=await Promise.all([ref,...ids.map(i=>doc(db,'tables',i))].map(r=>t.get(r)));
-      const z=readLayout(l.exists()?l.data():null);
+      const ref=doc(db,'tables','_layout'),xref=doc(db,'tables','_extra');
+      const [l,x,...tables]=await Promise.all([ref,xref,...ids.map(i=>doc(db,'tables',i))].map(r=>t.get(r)));
+      const z=readLayout(l.exists()?l.data():null),ex=readExtra(x.exists()?x.data():null);
       const full=new Set(ids.filter((i,k)=>tables[k].exists()));
-      change(z,full);
-      t.set(ref,{size:z,by:me});
+      change(z,full,ex);
+      t.set(ref,{size:z,by:me});t.set(xref,{count:ex,by:me});
     });
     $('msg').textContent='';
   }catch(e){$('msg').textContent=e.message==='changed'?'Masalar az önce değişti. Tekrar açıp kontrol edin.':'Düzen kaydedilemedi. İnternetinizi ve yetkinizi kontrol edin.'}
 }
-const move=(from,to,k)=>layoutChange([from,to],(z,full)=>{
-  if(full.size||pairs(z,from)<k)throw new Error('changed');
+const exists=(ex,id)=>{const n=Number(id.slice(1)),r=Math.ceil(n/3)-1,c=r*3+3-n;return r<6+ex[c]};
+const move=(from,to,k)=>layoutChange([from,to],(z,full,ex)=>{
+  if(full.size||!exists(ex,from)||!exists(ex,to)||pairs(z,from)<k)throw new Error('changed');
   z[from]=pairs(z,from)-k;z[to]=pairs(z,to)+k;
 });
-const reset=col=>layoutChange(col,(z,full)=>{
-  if(col.some(i=>full.has(i)&&pairs(z,i)!==2))throw new Error('changed');
+const reset=col=>layoutChange(col,(z,full,ex)=>{
+  if(col.some(i=>!exists(ex,i))||col.some(i=>full.has(i)&&pairs(z,i)!==2))throw new Error('changed');
   col.forEach(i=>{if(pairs(z,i)===2)delete z[i];else z[i]=2});
 });
 function show(a){
@@ -291,7 +318,7 @@ function render(){
   for(const id in els){const l=state[id]?.tables;if(l&&l.every(i=>els[i]&&state[i]?.tables?.join()===l.join()))groups.set(l.join(),l)}
   const merged=new Set([...groups.values()].flat());
   arrange(merged);
-  picked=picked.filter(i=>!state[i]);
+  picked=picked.filter(i=>els[i]&&!state[i]);
   let f=0,n=0;
   for(const id in els){const s=state[id],b=els[id];b.hidden=merged.has(id);
     b.classList.toggle('full',!!s);b.classList.toggle('sel',picked.includes(id));
@@ -344,7 +371,8 @@ async function save(ids,v,expected){
       if(snaps.some(x=>(x.exists()?x.data().rev??0:null)!==expected))throw new Error('changed');
       if(v&&ids[0][0]==='N'){
         const l=await t.get(doc(db,'tables','_layout')),z=readLayout(l.exists()?l.data():null);
-        if(ids.some(i=>pairs(z,i)===0))throw new Error('changed');
+        const x=await t.get(doc(db,'tables','_extra')),ex=readExtra(x.exists()?x.data():null);
+        if(ids.some(i=>!exists(ex,i)||pairs(z,i)===0))throw new Error('changed');
       }
       const rec=v&&{...v,by:me,rev:Date.now(),...(ids.length>1?{tables:ids}:{})};
       refs.forEach(r=>rec?t.set(r,rec):t.delete(r));
@@ -393,7 +421,10 @@ if(firebaseConfig.apiKey==='BURAYA'){
     me=u.email.split('@')[0];login(false);$('msg').textContent='Yükleniyor…';
     stop=onSnapshot(collection(db,'tables'),{includeMetadataChanges:true},q=>{
       state={};size={...START};
-      q.docs.forEach(d=>{if(els[d.id])state[d.id]=d.data();else if(d.id==='_layout')size=readLayout(d.data())});render();
+      const byId=new Map(q.docs.map(d=>[d.id,d.data()]));
+      extra=readExtra(byId.get('_extra'));syncExtra();
+      if(byId.has('_layout'))size=readLayout(byId.get('_layout'));
+      byId.forEach((v,i)=>{if(els[i])state[i]=v});render();
       $('msg').textContent=q.metadata.fromCache?'Bağlantı bekleniyor. Görünen masalar güncel olmayabilir.':'';
     },()=>{$('msg').textContent='Masalar yüklenemedi. Yetkinizi kontrol edip sayfayı yenileyin.'});
   });
@@ -401,7 +432,7 @@ if(firebaseConfig.apiKey==='BURAYA'){
 show('G');
 
 // Güncelleme kontrolü: her yeni dosyada VERSION değişmeli
-const VERSION='2026-12-31-2';
+const VERSION='2026-12-31-4';
 async function checkUpdate(){
   try{
     const r=await fetch(location.pathname+'?t='+Date.now(),{cache:'no-store'});
